@@ -91,6 +91,39 @@ function getLinks(linkClassName: string) {
   ) as HTMLAnchorElement[];
 }
 
+function isScrolledToBottom() {
+  // 1px tolerance: scrollY can be fractional, scrollHeight is rounded
+  return (
+    window.scrollY + window.innerHeight >=
+    document.documentElement.scrollHeight - 1
+  );
+}
+
+/**
+ * At the bottom of the page, the last anchors can't be scrolled to the top of
+ * the viewport. If the URL hash targets one of them, it's the active one.
+ */
+function getHashAnchorAtPageBottom(
+  anchors: HTMLElement[],
+  links: HTMLAnchorElement[],
+  {anchorTopOffset}: {anchorTopOffset: number},
+): HTMLElement | undefined {
+  if (!isScrolledToBottom()) {
+    return undefined;
+  }
+  // Compare encoded hashes: decoding a malformed URL hash would throw
+  const hashLink = links.find((link) => link.hash === window.location.hash);
+  if (!hashLink) {
+    return undefined;
+  }
+  const hashAnchorId = getLinkAnchorValue(hashLink);
+  return anchors.find(
+    (anchor) =>
+      anchor.id === hashAnchorId &&
+      getVisibleBoundingClientRect(anchor).top >= anchorTopOffset,
+  );
+}
+
 function getNavbarHeight(): number {
   // Not ideal to obtain actual height this way
   // Using TS ! (not ?) because otherwise a bad selector would be un-noticed
@@ -162,9 +195,10 @@ export function useTOCHighlight(config: TOCHighlightConfig | undefined): void {
     function updateActiveLink() {
       const links = getLinks(linkClassName);
       const anchors = getAnchors({minHeadingLevel, maxHeadingLevel});
-      const activeAnchor = getActiveAnchor(anchors, {
-        anchorTopOffset: anchorTopOffsetRef.current,
-      });
+      const options = {anchorTopOffset: anchorTopOffsetRef.current};
+      const activeAnchor =
+        getHashAnchorAtPageBottom(anchors, links, options) ??
+        getActiveAnchor(anchors, options);
       const activeLink = links.find(
         (link) => activeAnchor && activeAnchor.id === getLinkAnchorValue(link),
       );
@@ -176,12 +210,15 @@ export function useTOCHighlight(config: TOCHighlightConfig | undefined): void {
 
     document.addEventListener('scroll', updateActiveLink);
     document.addEventListener('resize', updateActiveLink);
+    // Clicking a TOC link at the bottom of the page doesn't always scroll
+    window.addEventListener('hashchange', updateActiveLink);
 
     updateActiveLink();
 
     return () => {
       document.removeEventListener('scroll', updateActiveLink);
       document.removeEventListener('resize', updateActiveLink);
+      window.removeEventListener('hashchange', updateActiveLink);
     };
   }, [config, anchorTopOffsetRef]);
 }
